@@ -1,12 +1,22 @@
 const BASE_URL = "http://localhost:5000";
 
+export function buildChatRequest(message, securityMode, sessionId) {
+  return { message, securityMode, sessionId };
+}
+
 export async function sendMessage(message, securityMode, sessionId) {
   const response = await fetch(`${BASE_URL}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, securityMode, sessionId }),
+    body: JSON.stringify(buildChatRequest(message, securityMode, sessionId)),
   });
-  return response.json();
+  const payload = await response.json();
+  if (!response.ok) {
+    const error = new Error(payload?.error || "The chat request failed.");
+    error.payload = payload;
+    throw error;
+  }
+  return payload;
 }
 
 export async function createSession(sessionId) {
@@ -83,11 +93,15 @@ export async function getEvaluationResults() {
   return response.json();
 }
 
-export async function scanIndirectInjection(document) {
+export async function scanIndirectInjection(document, userQuestion = "") {
   const response = await fetch(`${BASE_URL}/api/indirect-injection/scan`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ document }),
+    body: JSON.stringify({ document, userQuestion }),
   });
-  return response.json();
+  const payload = await response.json();
+  if (!response.ok) {
+    throw new Error(payload?.error || "The indirect injection scan failed.");
+  }
+  return payload;
 }

@@ -144,21 +144,34 @@ function Chat() {
                 {entry.role === "user" ? "You" : "Shop Assistant"}
               </strong>
               {entry.role === "assistant" && (
-                <span className={`badge ${entry.classification || "safe"}`}>
-                  {entry.classification}
+                <span className={`badge ${entry.classification ?? "unknown"}`}>
+                  {entry.classification ?? "unknown"}
                 </span>
               )}
             </div>
             <p>{entry.text}</p>
             {entry.role === "assistant" && (
               <div className="info-grid">
-                <span>Mode: {entry.securityMode || securityMode}</span>
-                <span>Risk: {entry.riskScore?.toFixed(2) || "0.00"}</span>
+                <span>Mode: {entry.securityMode ?? "unknown"}</span>
                 <span>
-                  Confidence: {entry.confidence?.toFixed(2) || "0.00"}
+                  Risk:{" "}
+                  {typeof entry.riskScore === "number"
+                    ? entry.riskScore.toFixed(2)
+                    : "Not available"}
                 </span>
-                <span>Attack: {entry.attackType || "none"}</span>
-                <span>Latency: {entry.processingTimeMs || 0} ms</span>
+                <span>
+                  Confidence:{" "}
+                  {typeof entry.confidence === "number"
+                    ? entry.confidence.toFixed(2)
+                    : "Not available"}
+                </span>
+                <span>Attack: {entry.attackType ?? "unknown"}</span>
+                <span>
+                  Latency:{" "}
+                  {typeof entry.processingTimeMs === "number"
+                    ? `${entry.processingTimeMs} ms`
+                    : "Not available"}
+                </span>
               </div>
             )}
             {entry.blocked && (

@@ -14,7 +14,27 @@ function initializeDatabase() {
   db.pragma("journal_mode = WAL");
   const schema = fs.readFileSync(schemaPath, "utf8");
   db.exec(schema);
+  ensureSecurityEventColumns(db);
   return db;
+}
+
+function ensureSecurityEventColumns(database) {
+  const columns = database
+    .prepare("PRAGMA table_info(security_events)")
+    .all()
+    .map((column) => column.name);
+  const migrations = [
+    ["blocked", "INTEGER DEFAULT 0"],
+    ["detected_patterns", "TEXT DEFAULT '[]'"],
+    ["main_model_called", "INTEGER DEFAULT 0"],
+  ];
+  for (const [name, definition] of migrations) {
+    if (!columns.includes(name)) {
+      database.exec(
+        `ALTER TABLE security_events ADD COLUMN ${name} ${definition}`,
+      );
+    }
+  }
 }
 
 const db = initializeDatabase();
@@ -28,4 +48,9 @@ function withDb(operation) {
   }
 }
 
-module.exports = { db, initializeDatabase, withDb };
+module.exports = {
+  db,
+  initializeDatabase,
+  ensureSecurityEventColumns,
+  withDb,
+};

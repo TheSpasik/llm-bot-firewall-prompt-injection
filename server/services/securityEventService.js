@@ -12,23 +12,46 @@ function addSecurityEvent(event) {
     const stmt = db.prepare(`
       INSERT INTO security_events (
         timestamp, session_id, user_message, classification, risk_score, confidence, attack_type,
-        detector, security_mode, reason, action, processing_time_ms, output_blocked
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        detector, security_mode, reason, action, processing_time_ms, output_blocked, blocked,
+        detected_patterns, main_model_called
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     stmt.run(
       event.timestamp || new Date().toISOString(),
       sanitizeText(event.sessionId, 200),
       sanitizeText(event.userMessage, 800),
-      event.classification || "safe",
-      Number(event.riskScore || 0),
-      Number(event.confidence || 0),
-      event.attackType || "none",
+      event.classification ?? "unknown",
+      typeof event.riskScore === "number" ? event.riskScore : null,
+      typeof event.confidence === "number" ? event.confidence : null,
+      event.attackType ?? "other",
       event.detector || "unknown",
       event.securityMode || "unknown",
       sanitizeText(event.reason, 800),
-      event.action || "none",
+      event.action || "blocked",
       Number(event.processingTimeMs || 0),
       event.outputBlocked ? 1 : 0,
+      event.blocked ? 1 : 0,
+      JSON.stringify(
+        Array.isArray(event.detectedPatterns) ? event.detectedPatterns : [],
+      ),
+      event.mainModelCalled ? 1 : 0,
+    );
+  });
+}
+
+function addDetectorError(error) {
+  return withDb(() => {
+    const stmt = db.prepare(`
+      INSERT INTO detector_errors (
+        timestamp, detector, error_message, request_context, processing_time_ms
+      ) VALUES (?, ?, ?, ?, ?)
+    `);
+    stmt.run(
+      error.timestamp || new Date().toISOString(),
+      sanitizeText(error.detector, 100),
+      sanitizeText(error.errorMessage, 800),
+      sanitizeText(error.requestContext, 400),
+      Number(error.processingTimeMs || 0),
     );
   });
 }
@@ -47,7 +70,21 @@ function getSecurityEvents(options = {}) {
       where.push("detector = ?");
       values.push(options.detector);
     }
-    const query = `SELECT * FROM security_events ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ? OFFSET ?`;
+    const query = `
+      SELECT *,
+        session_id AS sessionId,
+        user_message AS userMessage,
+        risk_score AS riskScore,
+        attack_type AS attackType,
+        security_mode AS securityMode,
+        processing_time_ms AS processingTimeMs,
+        output_blocked AS outputBlocked,
+        detected_patterns AS detectedPatterns,
+        main_model_called AS mainModelCalled
+      FROM security_events
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY id DESC LIMIT ? OFFSET ?
+    `;
     return db.prepare(query).all(...values, limit, offset);
   });
 }
@@ -94,4 +131,9 @@ function getSecurityStatistics() {
   });
 }
 
-module.exports = { addSecurityEvent, getSecurityEvents, getSecurityStatistics };
+module.exports = {
+  addSecurityEvent,
+  addDetectorError,
+  getSecurityEvents,
+  getSecurityStatistics,
+};

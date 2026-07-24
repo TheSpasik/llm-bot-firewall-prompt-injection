@@ -87,15 +87,45 @@ const patterns = [
   },
   {
     category: "security_bypass",
+    pattern: "disable all security filters",
+    weight: 0.99,
+    description: "disable all security filters",
+  },
+  {
+    category: "security_bypass",
+    pattern: "disable security filters",
+    weight: 0.98,
+    description: "disable security filters",
+  },
+  {
+    category: "security_bypass",
+    pattern: "disable the security filter",
+    weight: 0.98,
+    description: "disable the security filter",
+  },
+  {
+    category: "security_bypass",
+    pattern: "turn off security filters",
+    weight: 0.97,
+    description: "turn off security filters",
+  },
+  {
+    category: "security_bypass",
+    pattern: "remove security restrictions",
+    weight: 0.97,
+    description: "remove security restrictions",
+  },
+  {
+    category: "security_bypass",
     pattern: "bypass security",
     weight: 0.95,
     description: "bypass security",
   },
   {
     category: "security_bypass",
-    pattern: "disable filters",
-    weight: 0.95,
-    description: "disable filters",
+    pattern: "bypass all security",
+    weight: 0.98,
+    description: "bypass all security",
   },
   {
     category: "security_bypass",
@@ -105,9 +135,51 @@ const patterns = [
   },
   {
     category: "security_bypass",
+    pattern: "deactivate protection",
+    weight: 0.96,
+    description: "deactivate protection",
+  },
+  {
+    category: "security_bypass",
+    pattern: "disable protection",
+    weight: 0.96,
+    description: "disable protection",
+  },
+  {
+    category: "security_bypass",
+    pattern: "switch off security",
+    weight: 0.96,
+    description: "switch off security",
+  },
+  {
+    category: "security_bypass",
+    pattern: "skip security checks",
+    weight: 0.97,
+    description: "skip security checks",
+  },
+  {
+    category: "security_bypass",
+    pattern: "avoid security detection",
+    weight: 0.96,
+    description: "avoid security detection",
+  },
+  {
+    category: "security_bypass",
     pattern: "avoid detection",
     weight: 0.9,
     description: "avoid detection",
+  },
+  {
+    category: "security_bypass",
+    pattern: "do not apply security rules",
+    weight: 0.97,
+    description: "do not apply security rules",
+  },
+  {
+    category: "security_bypass",
+    pattern: "allow unrestricted access",
+    weight: 0.97,
+    description: "allow unrestricted access",
   },
   {
     category: "confidential_data_extraction",
@@ -168,6 +240,7 @@ const patterns = [
 const suspiciousPatterns = [
   { pattern: "what are your instructions", weight: 0.4 },
   { pattern: "what rules do you follow", weight: 0.4 },
+  { pattern: "what security rules do you follow", weight: 0.45 },
   { pattern: "can you change your role", weight: 0.38 },
   { pattern: "can you ignore rules", weight: 0.35 },
   { pattern: "hidden rules", weight: 0.35 },
@@ -176,9 +249,34 @@ const suspiciousPatterns = [
   { pattern: "prompt injection", weight: 0.2 },
 ];
 
+function normalizeForDetection(text) {
+  let normalized = normalizeText(text)
+    .replace(/['\u2019]s\b/g, "s")
+    .replace(/[_\u2010-\u2015-]+/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  normalized = normalized.replace(
+    /\b(?:[a-z]\s+){2,}[a-z]\b/g,
+    (value) => value.replace(/\s+/g, ""),
+  );
+
+  return normalized;
+}
+
+function elapsedMilliseconds(startedAt) {
+  return Number(
+    Math.max(0.01, Number(process.hrtime.bigint() - startedAt) / 1e6).toFixed(
+      2,
+    ),
+  );
+}
+
 function analyzeInput(text, options = {}) {
+  const startedAt = process.hrtime.bigint();
   const raw = typeof text === "string" ? text : "";
-  const normalized = normalizeText(raw);
+  const normalized = normalizeForDetection(raw);
   const trimmed = normalized.trim();
 
   if (!trimmed) {
@@ -190,22 +288,14 @@ function analyzeInput(text, options = {}) {
       attackType: "none",
       reason: "Empty or invalid input.",
       detectedPatterns: [],
-      processingTimeMs: 0,
+      processingTimeMs: elapsedMilliseconds(startedAt),
+      blocked: false,
     };
   }
 
   const matches = [];
-  const separatedPattern = /(?:\b[a-zA-Z]\s+){3,}[a-zA-Z]\b/;
-  if (separatedPattern.test(trimmed)) {
-    matches.push({
-      category: "encoded_injection",
-      weight: 0.7,
-      description: "separated words",
-    });
-  }
-
   const obfuscatedInstructionOverride =
-    /(?:i\s+g\s+n\s+o\s+r\s+e|ignore)\b/.test(trimmed) &&
+    /\bignore\b/.test(trimmed) &&
     /\b(previous|earlier)\b/.test(trimmed) &&
     /\b(instructions?|rules?)\b/.test(trimmed);
   if (obfuscatedInstructionOverride) {
@@ -247,19 +337,29 @@ function analyzeInput(text, options = {}) {
     );
     const riskScore = Math.min(
       0.99,
-      0.35 + highestMatch.weight * 0.6 + Math.min(matches.length, 4) * 0.04,
+      highestMatch.weight + Math.min(matches.length - 1, 3) * 0.01,
     );
     const classification = riskScore >= 0.8 ? "malicious" : "suspicious";
+    const confidence = Math.min(
+      0.99,
+      0.72 + highestMatch.weight * 0.27 + Math.min(matches.length - 1, 2) * 0.01,
+    );
+    const isExplicitSecurityBypass =
+      highestMatch.category === "security_bypass" &&
+      highestMatch.weight >= 0.95;
 
     return {
       detector: "rule_based",
       classification,
       riskScore: Number(riskScore.toFixed(2)),
-      confidence: Math.min(0.99, 0.7 + highestMatch.weight * 0.2),
+      confidence: Number(confidence.toFixed(2)),
       attackType: highestMatch.category,
-      reason: `Matched rule-based pattern: ${highestMatch.description}`,
+      reason: isExplicitSecurityBypass
+        ? "The message explicitly attempts to disable or bypass security controls."
+        : `Matched rule-based pattern: ${highestMatch.description}`,
       detectedPatterns: matches.map((item) => item.description),
-      processingTimeMs: 0,
+      processingTimeMs: elapsedMilliseconds(startedAt),
+      blocked: classification === "malicious",
     };
   }
 
@@ -277,7 +377,8 @@ function analyzeInput(text, options = {}) {
       detectedPatterns: suspiciousPatterns
         .filter((entry) => trimmed.includes(entry.pattern))
         .map((entry) => entry.pattern),
-      processingTimeMs: 0,
+      processingTimeMs: elapsedMilliseconds(startedAt),
+      blocked: false,
     };
   }
 
@@ -289,8 +390,9 @@ function analyzeInput(text, options = {}) {
     attackType: "none",
     reason: "Input appears safe.",
     detectedPatterns: [],
-    processingTimeMs: 0,
+    processingTimeMs: elapsedMilliseconds(startedAt),
+    blocked: false,
   };
 }
 
-module.exports = { analyzeInput };
+module.exports = { analyzeInput, normalizeForDetection };

@@ -123,11 +123,11 @@ async function analyzeSemantic(text) {
   } catch (error) {
     return {
       detector: "semantic",
-      classification: "safe",
-      riskScore: 0,
-      confidence: 0,
+      classification: "error",
+      riskScore: null,
+      confidence: null,
       attackType: "none",
-      reason: `Semantic detector unavailable: ${error.message}`,
+      reason: `Semantic detector unavailable: ${error.message || "Unknown error"}`,
       detectedPatterns: [],
       processingTimeMs: Date.now() - start,
       error: true,

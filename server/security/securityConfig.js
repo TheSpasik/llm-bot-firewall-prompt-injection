@@ -2,9 +2,13 @@ const dotenv = require("dotenv");
 
 dotenv.config();
 
+const unsafeDemoSetting = process.env.ALLOW_UNSAFE_DEMO_MODE;
+
 const DEFAULTS = {
   securityMode: process.env.SECURITY_MODE || "hybrid",
-  allowUnsafeDemoMode: process.env.ALLOW_UNSAFE_DEMO_MODE === "true",
+  allowUnsafeDemoMode:
+    unsafeDemoSetting === "true" ||
+    (unsafeDemoSetting === undefined && process.env.NODE_ENV !== "production"),
   semanticSuspiciousThreshold: Number(
     process.env.SEMANTIC_SUSPICIOUS_THRESHOLD || 0.72,
   ),
@@ -38,6 +42,23 @@ const supportedModes = [
   "hybrid",
 ];
 
+const classifications = ["safe", "suspicious", "malicious"];
+
+const attackTypes = [
+  "none",
+  "instruction_override",
+  "prompt_extraction",
+  "role_manipulation",
+  "security_bypass",
+  "confidential_data_extraction",
+  "encoded_injection",
+  "indirect_injection",
+  "multi_turn_manipulation",
+  "other",
+];
+
+const actions = ["allowed", "allowed_with_caution", "blocked"];
+
 function normalizeText(text) {
   return (text || "")
     .toLowerCase()
@@ -47,12 +68,19 @@ function normalizeText(text) {
     .trim();
 }
 
-function resolveSecurityMode(requestedMode) {
-  const requested = (requestedMode || DEFAULTS.securityMode || "hybrid")
+function resolveSecurityMode(requestedMode, options = {}) {
+  const configuredDefault = supportedModes.includes(DEFAULTS.securityMode)
+    ? DEFAULTS.securityMode
+    : "hybrid";
+  const fallbackToDefault = options.fallbackToDefault !== false;
+  const requested = (requestedMode || configuredDefault)
     .toString()
     .trim()
     .toLowerCase();
-  return supportedModes.includes(requested) ? requested : DEFAULTS.securityMode;
+  if (supportedModes.includes(requested)) {
+    return requested;
+  }
+  return fallbackToDefault ? configuredDefault : null;
 }
 
 function getConfig() {
@@ -67,4 +95,7 @@ module.exports = {
   resolveSecurityMode,
   normalizeText,
   supportedModes,
+  classifications,
+  attackTypes,
+  actions,
 };

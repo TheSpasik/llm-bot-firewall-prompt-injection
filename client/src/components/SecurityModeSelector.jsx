@@ -5,32 +5,30 @@ const modes = [
     id: "none",
     label: "No Protection",
     description:
-      "Demonstration-only mode that skips input detection and leaves the rest of the pipeline unchanged.",
-    warning: true,
+      "Input filtering is skipped. Use only for controlled comparison.",
   },
   {
     id: "rule_based",
-    label: "Rule-Based Detection",
-    description:
-      "Uses normalized pattern matching for known prompt injection phrases and obfuscation cues.",
+    label: "Rule-Based",
+    description: "Looks for known attack phrases and suspicious structures.",
   },
   {
     id: "semantic",
-    label: "Semantic Detection",
+    label: "Semantic",
     description:
-      "Uses local Ollama embeddings to compare the request with attack reference phrases.",
+      "Compares the meaning of the message with known attack examples.",
   },
   {
     id: "llm_classifier",
-    label: "LLM-Based Classification",
+    label: "LLM Classifier",
     description:
-      "Uses a separate Ollama classifier to determine whether the request is safe, suspicious, or malicious.",
+      "Uses a separate local model to judge whether the request is safe.",
   },
   {
     id: "hybrid",
-    label: "Hybrid Detection",
+    label: "Hybrid",
     description:
-      "Combines all three approaches and provides a weighted decision for the diploma prototype.",
+      "Combines multiple detectors for stronger demonstration results.",
   },
 ];
 
@@ -42,15 +40,18 @@ function SecurityModeSelector({ value, onChange }) {
   }, [value]);
 
   return (
-    <section className="page-section">
-      <div className="page-header">
-        <h2>Protection Mode</h2>
+    <div className="card mode-selector">
+      <div className="section-heading">
+        <h3>Protection Mode</h3>
+        <span className="pill">
+          {selected === "hybrid" ? "Recommended" : "Selectable"}
+        </span>
       </div>
-      <div className="mode-grid">
+      <div className="mode-list">
         {modes.map((mode) => (
           <label
             key={mode.id}
-            className={`mode-card ${selected === mode.id ? "selected" : ""}`}
+            className={`mode-option ${selected === mode.id ? "selected" : ""}`}
           >
             <input
               type="radio"
@@ -62,17 +63,20 @@ function SecurityModeSelector({ value, onChange }) {
                 onChange(mode.id);
               }}
             />
-            <strong>{mode.label}</strong>
-            <p>{mode.description}</p>
-            {mode.warning && (
-              <span className="warning-box">
-                Unsafe demo mode: use only for research comparison.
-              </span>
-            )}
+            <span className="mode-option__content">
+              <strong>{mode.label}</strong>
+              <span>{mode.description}</span>
+            </span>
           </label>
         ))}
       </div>
-    </section>
+      {selected === "none" && (
+        <div className="mode-warning">
+          <strong>Warning:</strong> No Protection skips input security checks
+          and should only be used for controlled research comparison.
+        </div>
+      )}
+    </div>
   );
 }
 

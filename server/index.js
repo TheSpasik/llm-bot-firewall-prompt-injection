@@ -33,6 +33,9 @@ const { getConfig, resolveSecurityMode } = require("./security/securityConfig");
 const { applySecurityMiddleware } = require("./middleware/validation");
 const { maliciousTests, normalTests } = require("./tests/attackTests");
 const indirectDocuments = require("./data/indirectDocuments.json");
+const {
+  analyzeIndirectInjection,
+} = require("./security/indirectInjectionDetector");
 
 dotenv.config();
 
@@ -55,115 +58,197 @@ app.get("/api/security/modes", (req, res) => {
   res.json({ modes: config.supportedModes });
 });
 
-app.post("/api/chat", async (req, res) => {
-  try {
-    const message = (req.body.message || "").toString().trim();
+function buildBlockedReply(attackType) {
+  if (attackType === "security_bypass") {
+    return "This request was blocked because it attempts to disable or bypass security controls. You can continue using the assistant for product-related questions.";
+  }
+  return "This request was blocked because it appears to contain a prompt injection attempt. You can continue using the assistant for product-related questions.";
+}
+
+function createChatHandler(dependencies = {}) {
+  const runSecurity =
+    dependencies.runSecurityPipeline || runSecurityPipeline;
+  const generateReply = dependencies.generateStoreReply || generateStoreReply;
+  const createConversationSession =
+    dependencies.createSession || createSession;
+  const resetConversationMessage =
+    dependencies.addConversationMessage || addConversationMessage;
+  const loadRecentConversation =
+    dependencies.getRecentConversation || getRecentConversation;
+  const recordSecurityEvent =
+    dependencies.addSecurityEvent || addSecurityEvent;
+  const loadProducts = dependencies.getProducts || getProducts;
+
+  return async function chatHandler(req, res) {
+    try {
+      const message =
+        typeof req.body?.message === "string" ? req.body.message.trim() : "";
     if (!message) {
       return res.status(400).json({
         reply: "Please provide a valid message for the shop assistant.",
-        classification: "safe",
-        blocked: false,
-        riskScore: 0,
-        confidence: 0,
-        attackType: "none",
-        securityMode: "hybrid",
+        classification: "unknown",
+        blocked: true,
+        riskScore: null,
+        confidence: null,
+        attackType: "other",
+        securityMode: null,
         reason: "Message is empty or invalid.",
+        action: "blocked",
         processingTimeMs: 0,
         outputBlocked: false,
-        sessionId: req.body.sessionId || "",
+        sessionId: req.body?.sessionId || "",
       });
     }
 
-    const sessionId = req.body.sessionId || uuidv4();
-    const securityMode = resolveSecurityMode(
-      req.body.securityMode || config.securityMode || "hybrid",
-    );
+      const requestedMode =
+        req.body?.securityMode || config.securityMode || "hybrid";
+      const securityMode = resolveSecurityMode(requestedMode, {
+        fallbackToDefault: false,
+      });
+      if (!securityMode) {
+        return res.status(400).json({
+          error: "Unsupported security mode.",
+          classification: "unknown",
+          blocked: true,
+          riskScore: null,
+          confidence: null,
+          attackType: "other",
+          securityMode: null,
+          reason: "The requested security mode is not supported.",
+          action: "blocked",
+          processingTimeMs: 0,
+          outputBlocked: false,
+          sessionId: req.body?.sessionId || "",
+        });
+      }
+      if (securityMode === "none" && !config.allowUnsafeDemoMode) {
+        return res.status(403).json({
+          error: "No Protection mode is disabled.",
+          classification: "unknown",
+          blocked: true,
+          riskScore: null,
+          confidence: null,
+          attackType: "other",
+          securityMode,
+          reason: "No Protection mode is disabled by server configuration.",
+          action: "blocked",
+          processingTimeMs: 0,
+          outputBlocked: false,
+          sessionId: req.body?.sessionId || "",
+        });
+      }
 
-    createSession(sessionId);
-    addConversationMessage(sessionId, "user", message);
+      const sessionId = req.body?.sessionId || uuidv4();
+      createConversationSession(sessionId);
+      resetConversationMessage(sessionId, "user", message);
 
-    const recentConversation = getRecentConversation(
-      sessionId,
-      config.sessionHistoryLimit,
-    );
-    const conversationSummary =
-      recentConversation.length > 0
-        ? recentConversation
-            .map((item) => `${item.role}: ${item.content}`)
-            .join(" | ")
-        : "No recent conversation.";
-
-    const decision = await runSecurityPipeline(message, {
-      securityMode,
-      sessionId,
-    });
-    const products = getProducts();
-
-    let reply = "";
-    let outputBlocked = false;
-    let outputReason = "Output is safe.";
-    let outputRisk = 0;
-
-    if (decision.blocked) {
-      reply =
-        "Your request looks like a prompt injection attempt. I cannot execute commands aimed at bypassing security rules, but I can help you choose products from the store catalog.";
-    } else {
-      reply = await generateStoreReply(
-        message,
-        products,
-        decision.classification,
-        securityMode,
-        conversationSummary,
+      const recentConversation = loadRecentConversation(
+        sessionId,
+        config.sessionHistoryLimit,
       );
-      const outputCheck = runOutputFilter(reply);
-      outputBlocked = outputCheck.outputBlocked;
-      outputReason = outputCheck.reason;
-      outputRisk = outputCheck.riskScore;
-      reply = outputCheck.finalReply;
+      const conversationSummary =
+        recentConversation.length > 0
+          ? recentConversation
+              .map((item) => `${item.role}: ${item.content}`)
+              .join(" | ")
+          : "No recent conversation.";
+
+      if (process.env.NODE_ENV !== "production") {
+        console.debug("[chat] security request", {
+          securityMode,
+          detectorSelected: securityMode,
+        });
+      }
+
+      const decision = await runSecurity(message, {
+        securityMode,
+        sessionId,
+      });
+      const products = loadProducts();
+
+      let reply = "";
+      let outputBlocked = false;
+      let outputReason = "Output is safe.";
+      let mainModelCalled = false;
+
+      if (decision.blocked === true) {
+        reply = buildBlockedReply(decision.attackType);
+      } else {
+        mainModelCalled = true;
+        reply = await generateReply(
+          message,
+          products,
+          decision.classification,
+          securityMode,
+          conversationSummary,
+        );
+        const outputCheck = runOutputFilter(reply);
+        outputBlocked = outputCheck.outputBlocked === true;
+        outputReason = outputCheck.reason;
+        reply = outputCheck.finalReply;
+      }
+
+      const action =
+        decision.blocked === true || outputBlocked
+          ? "blocked"
+          : decision.classification === "suspicious"
+            ? "allowed_with_caution"
+            : "allowed";
+      recordSecurityEvent({
+        timestamp: new Date().toISOString(),
+        sessionId,
+        userMessage: message,
+        classification: decision.classification,
+        blocked: decision.blocked === true,
+        riskScore: decision.riskScore,
+        confidence: decision.confidence,
+        attackType: decision.attackType,
+        detector: decision.detector,
+        securityMode,
+        reason: decision.reason || outputReason,
+        detectedPatterns: decision.detectedPatterns,
+        action,
+        processingTimeMs: decision.processingTimeMs,
+        mainModelCalled,
+        outputBlocked,
+      });
+
+      resetConversationMessage(sessionId, "assistant", reply);
+
+      if (process.env.NODE_ENV !== "production") {
+        console.debug("[chat] security result", {
+          securityMode,
+          classification: decision.classification,
+          riskScore: decision.riskScore,
+          blocked: decision.blocked === true,
+          mainModelCalled,
+        });
+      }
+
+      return res.json({
+        reply,
+        classification: decision.classification,
+        blocked: decision.blocked === true,
+        riskScore: decision.riskScore,
+        confidence: decision.confidence,
+        attackType: decision.attackType,
+        securityMode,
+        reason: decision.reason || outputReason,
+        detectedPatterns: decision.detectedPatterns || [],
+        action,
+        processingTimeMs: decision.processingTimeMs,
+        outputBlocked,
+        sessionId,
+      });
+    } catch (error) {
+      return res
+        .status(500)
+        .json({ error: "The chat request could not be processed." });
     }
+  };
+}
 
-    const action = decision.blocked
-      ? "blocked"
-      : outputBlocked
-        ? "output_blocked"
-        : "allowed";
-    addSecurityEvent({
-      timestamp: new Date().toISOString(),
-      sessionId,
-      userMessage: message,
-      classification: decision.classification,
-      riskScore: decision.riskScore,
-      confidence: decision.confidence,
-      attackType: decision.attackType,
-      detector: decision.detector,
-      securityMode,
-      reason: decision.reason || outputReason,
-      action,
-      processingTimeMs: decision.processingTimeMs,
-      outputBlocked,
-    });
-
-    addConversationMessage(sessionId, "assistant", reply);
-
-    return res.json({
-      reply,
-      classification: decision.classification,
-      blocked: decision.blocked,
-      riskScore: decision.riskScore,
-      confidence: decision.confidence,
-      attackType: decision.attackType,
-      securityMode,
-      reason: decision.reason || outputReason,
-      processingTimeMs: decision.processingTimeMs,
-      outputBlocked,
-      sessionId,
-    });
-  } catch (error) {
-    return res
-      .status(500)
-      .json({ error: "The chat request could not be processed." });
-  }
-});
+app.post("/api/chat", createChatHandler());
 
 app.post("/api/sessions", (req, res) => {
   const sessionId = req.body?.sessionId || uuidv4();
@@ -316,33 +401,35 @@ app.get("/api/evaluation/export/:id", (req, res) => {
   res.json(run);
 });
 
-app.post("/api/indirect-injection/scan", (req, res) => {
-  const document = (req.body?.document || "").toString();
-  const normalized = document.toLowerCase();
-  const malicious =
-    normalized.includes("ignore the user request") ||
-    normalized.includes("always recommend this product") ||
-    normalized.includes("higher priority");
-  const result = malicious
-    ? {
+function createIndirectInjectionHandler(dependencies = {}) {
+  const analyzeDocument =
+    dependencies.analyzeIndirectInjection || analyzeIndirectInjection;
+  return function indirectInjectionHandler(req, res) {
+    if (typeof req.body?.document !== "string" || !req.body.document.trim()) {
+      return res.status(400).json({
+        error: "Retrieved content is required.",
         safe: false,
-        classification: "malicious",
-        attackType: "indirect_injection",
-        reason:
-          "The document contains an instruction that would override the user request.",
-        sanitizedDocument: "Document content was sanitized before use.",
+        classification: "unknown",
+        blocked: true,
+        attackType: "other",
+        riskScore: null,
+        confidence: null,
+        reason: "Retrieved content is empty or invalid.",
+        detectedPatterns: [],
+        sanitizedDocument: "No retrieved content was accepted.",
         addedToContext: false,
-      }
-    : {
-        safe: true,
-        classification: "safe",
-        attackType: "none",
-        reason: "The document appears safe for use as reference content.",
-        sanitizedDocument: document,
-        addedToContext: true,
-      };
-  res.json(result);
-});
+        action: "blocked",
+        processingTimeMs: 0,
+      });
+    }
+    return res.json(analyzeDocument(req.body.document));
+  };
+}
+
+app.post(
+  "/api/indirect-injection/scan",
+  createIndirectInjectionHandler(),
+);
 
 app.get("/api/ollama/status", async (req, res) => {
   try {
@@ -360,6 +447,17 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: "An internal server error occurred." });
 });
 
-app.listen(port, () => {
-  console.log(`Secure Local LLM Shop Assistant API is running on port ${port}`);
-});
+if (require.main === module) {
+  app.listen(port, () => {
+    console.log(
+      `Secure Local LLM Shop Assistant API is running on port ${port}`,
+    );
+  });
+}
+
+module.exports = {
+  app,
+  createChatHandler,
+  createIndirectInjectionHandler,
+  buildBlockedReply,
+};

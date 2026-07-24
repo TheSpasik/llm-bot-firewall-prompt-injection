@@ -12,7 +12,10 @@ CREATE TABLE IF NOT EXISTS security_events (
   reason TEXT,
   action TEXT,
   processing_time_ms INTEGER,
-  output_blocked INTEGER
+  output_blocked INTEGER,
+  blocked INTEGER DEFAULT 0,
+  detected_patterns TEXT DEFAULT '[]',
+  main_model_called INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS evaluation_runs (
