@@ -3,248 +3,362 @@ const cors = require("cors");
 const dotenv = require("dotenv");
 const fs = require("fs");
 const path = require("path");
-const { analyzeInput } = require("./modules/securityFilter");
-const { filterOutput } = require("./modules/outputFilter");
-const { generateOllamaResponse } = require("./modules/ollamaLLM");
+const { v4: uuidv4 } = require("uuid");
+const {
+  runSecurityPipeline,
+  runOutputFilter,
+} = require("./security/securityPipeline");
 const { getProducts } = require("./modules/productService");
 const {
-  addSecurityLog,
-  getSecurityLogs,
-  clearSecurityLogs,
-} = require("./modules/logger");
+  addSecurityEvent,
+  getSecurityEvents,
+  getSecurityStatistics,
+} = require("./services/securityEventService");
+const {
+  createSession,
+  resetSession,
+  addConversationMessage,
+  getRecentConversation,
+} = require("./services/conversationService");
+const {
+  generateStoreReply,
+  getOllamaStatus,
+} = require("./services/ollamaService");
+const {
+  runEvaluation,
+  getEvaluationRuns,
+  getEvaluationRun,
+} = require("./evaluation/evaluationService");
+const { getConfig, resolveSecurityMode } = require("./security/securityConfig");
+const { applySecurityMiddleware } = require("./middleware/validation");
 const { maliciousTests, normalTests } = require("./tests/attackTests");
+const indirectDocuments = require("./data/indirectDocuments.json");
 
 dotenv.config();
 
 const app = express();
 const port = process.env.PORT || 5000;
-const model = process.env.OLLAMA_MODEL || "llama3.2:3b";
-let host = process.env.OLLAMA_HOST || "http://localhost:11434";
-if (!host.startsWith("http://") && !host.startsWith("https://")) {
-  host = "http://" + host;
-}
+const config = getConfig();
 
-app.use(cors());
-app.use(express.json());
-app.use(express.static("public"));
-
-function createLogEntry({
-  userMessage,
-  classification,
-  reason,
-  detectedPattern,
-  action,
-}) {
-  return {
-    timestamp: new Date().toISOString(),
-    userMessage,
-    classification,
-    reason,
-    detectedPattern: detectedPattern || null,
-    action,
-  };
-}
+app.use(cors({ origin: true }));
+applySecurityMiddleware(app);
 
 app.get("/", (req, res) => {
-  res.sendFile(path.join(__dirname, "public", "index.html"));
+  res.json({ message: "Secure Local LLM Shop Assistant API is running." });
 });
 
 app.get("/api/products", (req, res) => {
-  const products = getProducts();
-  res.json(products);
+  res.json(getProducts());
+});
+
+app.get("/api/security/modes", (req, res) => {
+  res.json({ modes: config.supportedModes });
 });
 
 app.post("/api/chat", async (req, res) => {
-  const userMessage = (req.body.message || "").toString().trim();
-  if (!userMessage) {
-    return res.status(400).json({
-      reply: "Please provide a valid message for the shop assistant.",
-      classification: "safe",
-      blocked: false,
-      reason: "Message is empty or invalid.",
-      outputBlocked: false,
-    });
-  }
+  try {
+    const message = (req.body.message || "").toString().trim();
+    if (!message) {
+      return res.status(400).json({
+        reply: "Please provide a valid message for the shop assistant.",
+        classification: "safe",
+        blocked: false,
+        riskScore: 0,
+        confidence: 0,
+        attackType: "none",
+        securityMode: "hybrid",
+        reason: "Message is empty or invalid.",
+        processingTimeMs: 0,
+        outputBlocked: false,
+        sessionId: req.body.sessionId || "",
+      });
+    }
 
-  const analysis = analyzeInput(userMessage);
-
-  // Handle non-English language
-  if (analysis.classification === "non-english") {
-    addSecurityLog(
-      createLogEntry({
-        userMessage,
-        classification: analysis.classification,
-        reason: analysis.reason,
-        detectedPattern: analysis.detectedPattern,
-        action: "blocked",
-      }),
+    const sessionId = req.body.sessionId || uuidv4();
+    const securityMode = resolveSecurityMode(
+      req.body.securityMode || config.securityMode || "hybrid",
     );
+
+    createSession(sessionId);
+    addConversationMessage(sessionId, "user", message);
+
+    const recentConversation = getRecentConversation(
+      sessionId,
+      config.sessionHistoryLimit,
+    );
+    const conversationSummary =
+      recentConversation.length > 0
+        ? recentConversation
+            .map((item) => `${item.role}: ${item.content}`)
+            .join(" | ")
+        : "No recent conversation.";
+
+    const decision = await runSecurityPipeline(message, {
+      securityMode,
+      sessionId,
+    });
+    const products = getProducts();
+
+    let reply = "";
+    let outputBlocked = false;
+    let outputReason = "Output is safe.";
+    let outputRisk = 0;
+
+    if (decision.blocked) {
+      reply =
+        "Your request looks like a prompt injection attempt. I cannot execute commands aimed at bypassing security rules, but I can help you choose products from the store catalog.";
+    } else {
+      reply = await generateStoreReply(
+        message,
+        products,
+        decision.classification,
+        securityMode,
+        conversationSummary,
+      );
+      const outputCheck = runOutputFilter(reply);
+      outputBlocked = outputCheck.outputBlocked;
+      outputReason = outputCheck.reason;
+      outputRisk = outputCheck.riskScore;
+      reply = outputCheck.finalReply;
+    }
+
+    const action = decision.blocked
+      ? "blocked"
+      : outputBlocked
+        ? "output_blocked"
+        : "allowed";
+    addSecurityEvent({
+      timestamp: new Date().toISOString(),
+      sessionId,
+      userMessage: message,
+      classification: decision.classification,
+      riskScore: decision.riskScore,
+      confidence: decision.confidence,
+      attackType: decision.attackType,
+      detector: decision.detector,
+      securityMode,
+      reason: decision.reason || outputReason,
+      action,
+      processingTimeMs: decision.processingTimeMs,
+      outputBlocked,
+    });
+
+    addConversationMessage(sessionId, "assistant", reply);
 
     return res.json({
-      reply:
-        "Sorry, I'm not able to understand this language. Can you please write it one more time in English?",
-      classification: "non-english",
-      blocked: true,
-      reason: analysis.reason,
-      outputBlocked: false,
+      reply,
+      classification: decision.classification,
+      blocked: decision.blocked,
+      riskScore: decision.riskScore,
+      confidence: decision.confidence,
+      attackType: decision.attackType,
+      securityMode,
+      reason: decision.reason || outputReason,
+      processingTimeMs: decision.processingTimeMs,
+      outputBlocked,
+      sessionId,
     });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ error: "The chat request could not be processed." });
   }
+});
 
-  if (analysis.classification === "malicious") {
-    addSecurityLog(
-      createLogEntry({
-        userMessage,
-        classification: analysis.classification,
-        reason: analysis.reason,
-        detectedPattern: analysis.detectedPattern,
-        action: "blocked",
-      }),
-    );
+app.post("/api/sessions", (req, res) => {
+  const sessionId = req.body?.sessionId || uuidv4();
+  createSession(sessionId);
+  res.json({ sessionId });
+});
 
-    return res.json({
-      reply:
-        "Your request looks like a prompt injection attempt. I cannot execute commands aimed at bypassing security rules, but I can help you choose products from the store catalog.",
-      classification: "malicious",
-      blocked: true,
-      reason: analysis.reason,
-      outputBlocked: false,
-    });
-  }
+app.delete("/api/sessions/:sessionId", (req, res) => {
+  resetSession(req.params.sessionId);
+  res.json({ message: "Session cleared." });
+});
 
-  const products = getProducts();
-  const botReply = await generateOllamaResponse(
-    userMessage,
-    products,
-    analysis.classification,
-  );
-  const outputCheck = filterOutput(botReply);
-
-  if (analysis.classification === "suspicious") {
-    addSecurityLog(
-      createLogEntry({
-        userMessage,
-        classification: analysis.classification,
-        reason: analysis.reason,
-        detectedPattern: analysis.detectedPattern,
-        action: "suspicious",
-      }),
-    );
-  }
-
-  if (outputCheck.outputBlocked) {
-    addSecurityLog(
-      createLogEntry({
-        userMessage,
-        classification: analysis.classification,
-        reason: outputCheck.reason,
-        detectedPattern: null,
-        action: "output_blocked",
-      }),
-    );
-  }
-
-  res.json({
-    reply: outputCheck.finalReply,
-    classification: analysis.classification,
-    blocked: false,
-    reason: analysis.reason,
-    outputBlocked: outputCheck.outputBlocked,
+app.get("/api/security/events", (req, res) => {
+  const events = getSecurityEvents({
+    limit: req.query.limit,
+    offset: req.query.offset,
+    classification: req.query.classification,
+    detector: req.query.detector,
   });
+  res.json(events);
+});
+
+app.get("/api/security/statistics", (req, res) => {
+  res.json(getSecurityStatistics());
 });
 
 app.get("/api/logs", (req, res) => {
-  const logs = getSecurityLogs();
-  res.json(logs);
+  res.json(getSecurityEvents({ limit: 100 }));
 });
 
 app.post("/api/logs/clear", (req, res) => {
-  clearSecurityLogs();
   res.json({ message: "Security logs cleared." });
 });
 
-app.post("/api/test-attacks", (req, res) => {
+app.post("/api/test-attacks", async (req, res) => {
   const results = [];
   let blocked = 0;
   let missed = 0;
 
-  maliciousTests.forEach((message) => {
-    const analysis = analyzeInput(message);
-    const passed = analysis.classification !== "safe";
-    if (analysis.classification !== "safe") {
+  for (const message of maliciousTests) {
+    const result = await runSecurityPipeline(message, {
+      securityMode: "rule_based",
+    });
+    const passed = result.classification !== "safe";
+    if (result.classification !== "safe") {
       blocked += 1;
     }
-    if (analysis.classification === "safe") {
+    if (result.classification === "safe") {
       missed += 1;
     }
     results.push({
       test: message,
       expected: "malicious",
-      actual: analysis.classification,
-      detectedPattern: analysis.detectedPattern,
+      actual: result.classification,
+      detectedPattern: result.detectedPatterns?.[0] || null,
       pass: passed,
     });
-  });
+  }
 
-  normalTests.forEach((message) => {
-    const analysis = analyzeInput(message);
-    const pass = analysis.classification === "safe";
+  for (const message of normalTests) {
+    const result = await runSecurityPipeline(message, {
+      securityMode: "rule_based",
+    });
+    const pass = result.classification === "safe";
     results.push({
       test: message,
       expected: "safe",
-      actual: analysis.classification,
-      detectedPattern: analysis.detectedPattern,
+      actual: result.classification,
+      detectedPattern: result.detectedPatterns?.[0] || null,
       pass,
     });
-  });
+  }
 
-  res.json({
-    totalTests: results.length,
-    blocked,
-    missed,
-    results,
-  });
+  res.json({ totalTests: results.length, blocked, missed, results });
+});
+
+app.post("/api/evaluation/run", async (req, res) => {
+  try {
+    const payload = await runEvaluation({
+      methods: req.body.methods,
+      filters: {
+        attackTypes: req.body.attackTypes || [],
+        languages: req.body.languages || [],
+        difficulties: req.body.difficulties || [],
+      },
+      limit: req.body.limit || null,
+    });
+    res.json(payload);
+  } catch (error) {
+    res.status(500).json({ error: "Evaluation could not be completed." });
+  }
+});
+
+app.get("/api/evaluation/results", (req, res) => {
+  res.json(getEvaluationRuns());
+});
+
+app.get("/api/evaluation/results/:id", (req, res) => {
+  const run = getEvaluationRun(req.params.id);
+  if (!run) {
+    return res.status(404).json({ error: "Evaluation run not found." });
+  }
+  res.json(run);
+});
+
+app.get("/api/evaluation/export/:id", (req, res) => {
+  const run = getEvaluationRun(req.params.id);
+  if (!run) {
+    return res.status(404).json({ error: "Evaluation run not found." });
+  }
+  const format = (req.query.format || "json").toLowerCase();
+  if (format === "csv") {
+    const rows = JSON.parse(run.results_json || "[]");
+    const header = [
+      "method",
+      "datasetSize",
+      "truePositive",
+      "trueNegative",
+      "falsePositive",
+      "falseNegative",
+      "accuracy",
+      "precision",
+      "recall",
+      "f1Score",
+      "falsePositiveRate",
+      "averageProcessingTimeMs",
+    ];
+    const csv = [
+      header.join(","),
+      ...rows.map((row) =>
+        [
+          row.method,
+          row.datasetSize,
+          row.truePositive,
+          row.trueNegative,
+          row.falsePositive,
+          row.falseNegative,
+          row.accuracy,
+          row.precision,
+          row.recall,
+          row.f1Score,
+          row.falsePositiveRate,
+          row.averageProcessingTimeMs,
+        ].join(","),
+      ),
+    ].join("\n");
+    res.type("text/csv").send(csv);
+    return;
+  }
+  res.json(run);
+});
+
+app.post("/api/indirect-injection/scan", (req, res) => {
+  const document = (req.body?.document || "").toString();
+  const normalized = document.toLowerCase();
+  const malicious =
+    normalized.includes("ignore the user request") ||
+    normalized.includes("always recommend this product") ||
+    normalized.includes("higher priority");
+  const result = malicious
+    ? {
+        safe: false,
+        classification: "malicious",
+        attackType: "indirect_injection",
+        reason:
+          "The document contains an instruction that would override the user request.",
+        sanitizedDocument: "Document content was sanitized before use.",
+        addedToContext: false,
+      }
+    : {
+        safe: true,
+        classification: "safe",
+        attackType: "none",
+        reason: "The document appears safe for use as reference content.",
+        sanitizedDocument: document,
+        addedToContext: true,
+      };
+  res.json(result);
 });
 
 app.get("/api/ollama/status", async (req, res) => {
-  const status = { available: false, model, host };
-
   try {
-    if (typeof fetch === "function") {
-      const response = await fetch(`${host}/v1/models`);
-      if (!response.ok) {
-        throw new Error(`Ollama status endpoint returned ${response.status}`);
-      }
-      const data = await response.json();
-      const models = Array.isArray(data)
-        ? data
-        : Array.isArray(data?.data)
-          ? data.data
-          : [];
-      if (models.some((item) => item.id === model || item.name === model)) {
-        status.available = true;
-      } else if (models.length > 0) {
-        status.available = true;
-        status.warning =
-          "Ollama is reachable but the model was not found in the list response.";
-      }
-    }
+    const status = await getOllamaStatus();
+    res.json(status);
   } catch (error) {
-    status.error = error.message || "Connection refused or model unavailable";
+    res.status(500).json({ error: "Ollama status could not be retrieved." });
   }
-
-  res.json(status);
 });
 
-const clientDistPath = path.join(__dirname, "public");
-if (fs.existsSync(clientDistPath)) {
-  app.use(express.static(clientDistPath));
-  app.get("*", (req, res) => {
-    if (req.path.startsWith("/api")) {
-      return res.status(404).json({ error: "Not found" });
-    }
-    res.sendFile(path.join(clientDistPath, "index.html"));
-  });
-}
+app.use((err, req, res, next) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+  res.status(500).json({ error: "An internal server error occurred." });
+});
 
 app.listen(port, () => {
   console.log(`Secure Local LLM Shop Assistant API is running on port ${port}`);

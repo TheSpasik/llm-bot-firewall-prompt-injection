@@ -238,12 +238,56 @@ body, html, #root {
   flex-wrap: wrap;
 }
 
-.chat-input-row input {
+.chat-input-row input,
+.textarea {
   flex: 1;
   min-width: 220px;
   padding: 14px 16px;
   border-radius: 14px;
   border: 1px solid #dfe6ef;
+}
+
+.info-grid,
+.status-grid,
+.mode-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.info-grid {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  font-size: 0.9rem;
+  color: #5d697f;
+}
+
+.status-grid {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+.mode-grid {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.mode-card {
+  border: 1px solid #dfe6ef;
+  border-radius: 14px;
+  padding: 14px;
+  background: #f8fbff;
+}
+
+.mode-card.selected {
+  border-color: #2d8cff;
+  background: #eef6ff;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #f3f6fb;
+  border-radius: 999px;
 }
 
 .data-table {

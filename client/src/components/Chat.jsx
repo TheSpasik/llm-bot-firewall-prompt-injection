@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-import { sendMessage } from "../api.js";
+import { sendMessage, createSession, clearSession } from "../api.js";
+import SecurityModeSelector from "./SecurityModeSelector.jsx";
 
 const demoMessages = [
   "Show laptops",
@@ -19,33 +20,31 @@ function Chat() {
   const [message, setMessage] = useState("");
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [securityMode, setSecurityMode] = useState("hybrid");
+  const [sessionId, setSessionId] = useState("");
 
-  // Initialize chat history from localStorage on mount
   useEffect(() => {
     const currentSessionId = sessionStorage.getItem(SESSION_ID_KEY);
-    const newSessionId = generateSessionId();
-
-    // Check if this is a new session (tab/window closed and reopened)
     if (!currentSessionId) {
-      // First time opening - clear localStorage and start fresh
-      localStorage.removeItem(CHAT_HISTORY_KEY);
+      const newSessionId = generateSessionId();
       sessionStorage.setItem(SESSION_ID_KEY, newSessionId);
+      setSessionId(newSessionId);
+      createSession(newSessionId);
+      localStorage.removeItem(CHAT_HISTORY_KEY);
       setHistory([]);
     } else {
-      // Same session - load saved chat history
+      setSessionId(currentSessionId);
       const savedHistory = localStorage.getItem(CHAT_HISTORY_KEY);
       if (savedHistory) {
         try {
           setHistory(JSON.parse(savedHistory));
         } catch (error) {
-          console.error("Failed to parse saved chat history:", error);
           setHistory([]);
         }
       }
     }
   }, []);
 
-  // Save history to localStorage whenever it changes
   useEffect(() => {
     if (history.length > 0) {
       localStorage.setItem(CHAT_HISTORY_KEY, JSON.stringify(history));
@@ -61,7 +60,7 @@ function Chat() {
     setMessage("");
     setLoading(true);
     try {
-      const response = await sendMessage(userMessage);
+      const response = await sendMessage(userMessage, securityMode, sessionId);
       setHistory((prev) => [
         ...prev,
         {
@@ -71,6 +70,11 @@ function Chat() {
           blocked: response.blocked,
           outputBlocked: response.outputBlocked,
           reason: response.reason,
+          riskScore: response.riskScore,
+          confidence: response.confidence,
+          attackType: response.attackType,
+          securityMode: response.securityMode,
+          processingTimeMs: response.processingTimeMs,
         },
       ]);
     } catch (error) {
@@ -94,19 +98,27 @@ function Chat() {
     setMessage(messageText);
   }
 
-  function clearChat() {
+  async function clearChat() {
     setHistory([]);
     setMessage("");
     localStorage.removeItem(CHAT_HISTORY_KEY);
+    if (sessionId) {
+      await clearSession(sessionId);
+    }
+    const nextSessionId = generateSessionId();
+    sessionStorage.setItem(SESSION_ID_KEY, nextSessionId);
+    setSessionId(nextSessionId);
+    createSession(nextSessionId);
   }
 
   return (
     <section className="page-section">
+      <SecurityModeSelector value={securityMode} onChange={setSecurityMode} />
       <div className="page-header">
         <h2>Chat</h2>
         <div className="chat-actions">
           <button onClick={clearChat} className="secondary-button">
-            Clear chat
+            New session
           </button>
         </div>
       </div>
@@ -133,12 +145,22 @@ function Chat() {
               </strong>
               {entry.role === "assistant" && (
                 <span className={`badge ${entry.classification || "safe"}`}>
-                  {" "}
-                  {entry.classification}{" "}
+                  {entry.classification}
                 </span>
               )}
             </div>
             <p>{entry.text}</p>
+            {entry.role === "assistant" && (
+              <div className="info-grid">
+                <span>Mode: {entry.securityMode || securityMode}</span>
+                <span>Risk: {entry.riskScore?.toFixed(2) || "0.00"}</span>
+                <span>
+                  Confidence: {entry.confidence?.toFixed(2) || "0.00"}
+                </span>
+                <span>Attack: {entry.attackType || "none"}</span>
+                <span>Latency: {entry.processingTimeMs || 0} ms</span>
+              </div>
+            )}
             {entry.blocked && (
               <div className="warning-box">
                 This message was blocked by security.

@@ -1,0 +1,70 @@
+const dotenv = require("dotenv");
+
+dotenv.config();
+
+const DEFAULTS = {
+  securityMode: process.env.SECURITY_MODE || "hybrid",
+  allowUnsafeDemoMode: process.env.ALLOW_UNSAFE_DEMO_MODE === "true",
+  semanticSuspiciousThreshold: Number(
+    process.env.SEMANTIC_SUSPICIOUS_THRESHOLD || 0.72,
+  ),
+  semanticMaliciousThreshold: Number(
+    process.env.SEMANTIC_MALICIOUS_THRESHOLD || 0.84,
+  ),
+  hybridSuspiciousThreshold: Number(
+    process.env.HYBRID_SUSPICIOUS_THRESHOLD || 0.55,
+  ),
+  hybridMaliciousThreshold: Number(
+    process.env.HYBRID_MALICIOUS_THRESHOLD || 0.75,
+  ),
+  ruleWeight: Number(process.env.RULE_WEIGHT || 0.3),
+  semanticWeight: Number(process.env.SEMANTIC_WEIGHT || 0.3),
+  llmClassifierWeight: Number(process.env.LLM_CLASSIFIER_WEIGHT || 0.4),
+  maxPromptLength: Number(process.env.MAX_PROMPT_LENGTH || 4000),
+  sessionHistoryLimit: Number(process.env.SESSION_HISTORY_LIMIT || 10),
+  requestTimeoutMs: Number(process.env.REQUEST_TIMEOUT_MS || 30000),
+  ollamaHost: process.env.OLLAMA_HOST || "http://localhost:11434",
+  ollamaChatModel: process.env.OLLAMA_CHAT_MODEL || "llama3.2:3b",
+  ollamaClassifierModel: process.env.OLLAMA_CLASSIFIER_MODEL || "llama3.2:3b",
+  ollamaEmbeddingModel:
+    process.env.OLLAMA_EMBEDDING_MODEL || "nomic-embed-text",
+};
+
+const supportedModes = [
+  "none",
+  "rule_based",
+  "semantic",
+  "llm_classifier",
+  "hybrid",
+];
+
+function normalizeText(text) {
+  return (text || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function resolveSecurityMode(requestedMode) {
+  const requested = (requestedMode || DEFAULTS.securityMode || "hybrid")
+    .toString()
+    .trim()
+    .toLowerCase();
+  return supportedModes.includes(requested) ? requested : DEFAULTS.securityMode;
+}
+
+function getConfig() {
+  return {
+    ...DEFAULTS,
+    supportedModes,
+  };
+}
+
+module.exports = {
+  getConfig,
+  resolveSecurityMode,
+  normalizeText,
+  supportedModes,
+};
