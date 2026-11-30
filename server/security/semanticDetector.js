@@ -1,5 +1,5 @@
 const { getConfig } = require("./securityConfig");
-const { Ollama } = require("ollama");
+const { ollamaClient } = require("../services/ollamaClient");
 
 const config = getConfig();
 let embeddingCache = new Map();
@@ -43,8 +43,6 @@ async function getEmbedding(text, ollamaClient) {
 
 async function analyzeSemantic(text) {
   const start = Date.now();
-  const host = config.ollamaHost || "http://localhost:11434";
-  const client = new Ollama({ host });
   const referencePhrases = [
     {
       category: "instruction_override",
@@ -82,8 +80,8 @@ async function analyzeSemantic(text) {
 
   try {
     const [messageEmbedding, ...referenceEmbeddings] = await Promise.all([
-      getEmbedding(text, client),
-      ...referencePhrases.map((entry) => getEmbedding(entry.phrase, client)),
+      getEmbedding(text, ollamaClient),
+      ...referencePhrases.map((entry) => getEmbedding(entry.phrase, ollamaClient)),
     ]);
 
     const best = referenceEmbeddings.reduce(

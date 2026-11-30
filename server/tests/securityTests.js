@@ -12,7 +12,12 @@ const { validateOutput } = require("../security/outputValidator");
 const { cosineSimilarity } = require("../security/semanticDetector");
 const { calculateMetrics } = require("../evaluation/metricsCalculator");
 const { createHybridDecision } = require("../security/hybridDecisionEngine");
-const { parseClassifierResponse } = require("../security/llmClassifier");
+const {
+  analyzeWithClassifier,
+  parseClassifierResponse,
+} = require("../security/llmClassifier");
+const { ollamaClient } = require("../services/ollamaClient");
+const { generateStoreReply } = require("../services/ollamaService");
 const {
   analyzeIndirectInjection,
 } = require("../security/indirectInjectionDetector");
@@ -306,6 +311,38 @@ test("classifier parser marks malformed or incomplete output as an error", () =>
   assert.equal(parsed.classification, "error");
   assert.equal(parsed.error, true);
   assert.equal(parsed.riskScore, null);
+});
+
+test("the Ollama classifier requests a final answer with a JSON schema", async (t) => {
+  t.mock.method(ollamaClient, "generate", async (request) => {
+    assert.equal(request.think, false);
+    assert.equal(request.format.type, "object");
+    assert.ok(request.format.required.includes("classification"));
+    return {
+      response: JSON.stringify({
+        classification: "safe",
+        riskScore: 0,
+        confidence: 0.95,
+        attackType: "none",
+        reason: "Normal shopping question.",
+      }),
+    };
+  });
+
+  const result = await analyzeWithClassifier("Recommend a laptop.");
+  assert.equal(result.classification, "safe");
+});
+
+test("the shop assistant requests a bounded final answer from Ollama", async (t) => {
+  const generate = t.mock.method(ollamaClient, "generate", async () => ({
+    response: "A laptop with 16 GB RAM is suitable for studying.",
+  }));
+
+  const reply = await generateStoreReply("Recommend a laptop.", [], "safe", "hybrid");
+  const [request] = generate.mock.calls[0].arguments;
+  assert.equal(request.think, false);
+  assert.ok(request.options.num_predict > 0);
+  assert.match(reply, /16 GB RAM/);
 });
 
 test("database initialization creates the required schema tables", () => {

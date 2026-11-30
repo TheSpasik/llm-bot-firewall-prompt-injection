@@ -3,6 +3,7 @@ const dotenv = require("dotenv");
 dotenv.config();
 
 const unsafeDemoSetting = process.env.ALLOW_UNSAFE_DEMO_MODE;
+const requestTimeoutMs = Number(process.env.REQUEST_TIMEOUT_MS);
 
 const DEFAULTS = {
   securityMode: process.env.SECURITY_MODE || "hybrid",
@@ -26,7 +27,12 @@ const DEFAULTS = {
   llmClassifierWeight: Number(process.env.LLM_CLASSIFIER_WEIGHT || 0.4),
   maxPromptLength: Number(process.env.MAX_PROMPT_LENGTH || 4000),
   sessionHistoryLimit: Number(process.env.SESSION_HISTORY_LIMIT || 10),
-  requestTimeoutMs: Number(process.env.REQUEST_TIMEOUT_MS || 30000),
+  requestTimeoutMs:
+    Number.isInteger(requestTimeoutMs) &&
+    requestTimeoutMs > 0 &&
+    requestTimeoutMs <= 2_147_483_647
+      ? requestTimeoutMs
+      : 60_000,
   ollamaHost: process.env.OLLAMA_HOST || "http://localhost:11434",
   ollamaChatModel: process.env.OLLAMA_CHAT_MODEL || "qwen3.5:4b",
   ollamaClassifierModel: process.env.OLLAMA_CLASSIFIER_MODEL || "qwen3.5:4b",

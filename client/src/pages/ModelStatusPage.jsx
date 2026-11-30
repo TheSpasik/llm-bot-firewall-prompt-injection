@@ -3,15 +3,24 @@ import { getOllamaStatus } from "../api.js";
 import PageHeader from "../components/common/PageHeader.jsx";
 import HelpAccordion from "../components/common/HelpAccordion.jsx";
 
+function readiness(isInstalled) {
+  if (isInstalled === undefined) return "Unknown";
+  return isInstalled ? "Ready" : "Not installed";
+}
+
 function ModelStatusPage() {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
 
   async function refreshStatus() {
     setLoading(true);
-    const data = await getOllamaStatus();
-    setStatus(data);
-    setLoading(false);
+    try {
+      setStatus(await getOllamaStatus());
+    } catch {
+      setStatus({ error: "Unable to reach the backend." });
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -41,11 +50,11 @@ function ModelStatusPage() {
             <h3>Main Chat Model</h3>
             <p>
               <strong>Configured model:</strong>{" "}
-              {status.model || "Not available"}
+              {status.chatModel || "Not available"}
             </p>
             <p>
               <strong>Status:</strong>{" "}
-              {status.available ? "Ready" : "Not installed"}
+              {readiness(status.error ? undefined : status.available)}
             </p>
             <p>
               <strong>Purpose:</strong> Generates store responses after the
@@ -56,11 +65,11 @@ function ModelStatusPage() {
             <h3>Classifier Model</h3>
             <p>
               <strong>Configured model:</strong>{" "}
-              {status.model || "Not available"}
+              {status.classifierModel || "Not available"}
             </p>
             <p>
               <strong>Status:</strong>{" "}
-              {status.available ? "Ready" : "Not installed"}
+              {readiness(status.classifierAvailable)}
             </p>
             <p>
               <strong>Purpose:</strong> Analyzes whether a user message contains
@@ -70,11 +79,12 @@ function ModelStatusPage() {
           <div className="status-card">
             <h3>Embedding Model</h3>
             <p>
-              <strong>Configured model:</strong> nomic-embed-text
+              <strong>Configured model:</strong>{" "}
+              {status.embeddingModel || "Not available"}
             </p>
             <p>
               <strong>Status:</strong>{" "}
-              {status.available ? "Ready" : "Not installed"}
+              {readiness(status.embeddingAvailable)}
             </p>
             <p>
               <strong>Purpose:</strong> Converts messages into numerical vectors

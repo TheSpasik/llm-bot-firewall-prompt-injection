@@ -149,7 +149,7 @@ function ChatPage() {
   }
 
   async function handleSend() {
-    if (!message.trim()) return;
+    if (loading || !message.trim()) return;
     const userMessage = message.trim();
     setHistory((prev) => [...prev, createUserMessage(userMessage)]);
     setMessage("");

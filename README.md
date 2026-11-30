@@ -20,8 +20,8 @@ Secure Local LLM Shop Assistant is a course project that demonstrates a secure, 
 1. Install and run Ollama on your machine and pull a model:
 
 ```bash
-ollama pull qwen3.5:4b 
-ollama run qwen3.5:4b 
+ollama pull qwen3.5:4b
+ollama run qwen3.5:4b
 ```
 
 2. Backend:
