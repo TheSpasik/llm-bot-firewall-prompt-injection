@@ -28,8 +28,8 @@ const DEFAULTS = {
   sessionHistoryLimit: Number(process.env.SESSION_HISTORY_LIMIT || 10),
   requestTimeoutMs: Number(process.env.REQUEST_TIMEOUT_MS || 30000),
   ollamaHost: process.env.OLLAMA_HOST || "http://localhost:11434",
-  ollamaChatModel: process.env.OLLAMA_CHAT_MODEL || "llama3.2:3b",
-  ollamaClassifierModel: process.env.OLLAMA_CLASSIFIER_MODEL || "llama3.2:3b",
+  ollamaChatModel: process.env.OLLAMA_CHAT_MODEL || "qwen3.5:4b",
+  ollamaClassifierModel: process.env.OLLAMA_CLASSIFIER_MODEL || "qwen3.5:4b",
   ollamaEmbeddingModel:
     process.env.OLLAMA_EMBEDDING_MODEL || "nomic-embed-text",
 };
