@@ -8,7 +8,7 @@ Secure Local LLM Shop Assistant is a course project that demonstrates a secure, 
 
 - Frontend: React (Vite) UI with Chat, Products, Attack Tester, and Logs pages.
 - Backend: Node.js + Express API that filters input, calls a local Ollama instance, filters output, and logs suspicious activity.
-- Local LLM: Ollama + a local model (recommended `llama3.2:3b`).
+- Local LLM: Ollama + a local model (recommended `qwen3.5:4b `).
 
 ## Prerequisites
 
@@ -20,8 +20,8 @@ Secure Local LLM Shop Assistant is a course project that demonstrates a secure, 
 1. Install and run Ollama on your machine and pull a model:
 
 ```bash
-ollama pull llama3.2:3b
-ollama run llama3.2:3b
+ollama pull qwen3.5:4b
+ollama run qwen3.5:4b
 ```
 
 2. Backend:

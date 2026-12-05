@@ -8,6 +8,6 @@ services:
     environment:
       - PORT=5000
       - OLLAMA_HOST=http://host.docker.internal:11434
-      - OLLAMA_MODEL=llama3.2:3b
+      - OLLAMA_MODEL=qwen3.5:4b
     restart: unless-stopped
     # No 11434 port mapping: Ollama runs on the host, not in the container

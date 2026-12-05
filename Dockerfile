@@ -19,6 +19,7 @@ FROM node:20-slim
 
 WORKDIR /app/server
 COPY --from=build /app/server /app/server
+ENV NODE_ENV=production
 
 EXPOSE 5000
 

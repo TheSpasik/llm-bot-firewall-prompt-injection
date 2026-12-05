@@ -3,7 +3,7 @@ const { formatProductsForPrompt } = require("./productService");
 
 // Read model and host from environment with safe defaults.
 // Use localhost for local npm runs; Docker can override with OLLAMA_HOST.
-const model = process.env.OLLAMA_MODEL || "llama3.2:3b";
+const model = process.env.OLLAMA_MODEL || "qwen3.5:4b";
 let host = process.env.OLLAMA_HOST || "http://localhost:11434";
 if (!host.startsWith("http://") && !host.startsWith("https://")) {
   host = "http://" + host;
